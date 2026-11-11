@@ -193,6 +193,7 @@ export class ModelRuntime implements Models {
 	};
 	private availabilityRefreshSeq = 0;
 	private availabilityErrorSeq = 0;
+	private readonly inFlightScopedRefreshes = new Set<Promise<ModelsRefreshResult>>();
 	private readonly providerAvailabilitySeq = new Map<string, number>();
 	private availabilityError: string | undefined;
 	private readonly credentialOperations = new Map<string, Promise<unknown>>();
@@ -355,6 +356,11 @@ export class ModelRuntime implements Models {
 			this.credentials.list({ signal }),
 		]);
 		if (seq !== this.availabilityRefreshSeq) return;
+		// Every in-flight provider pass started before `seq` (otherwise its ++availabilityRefreshSeq
+		// would have invalidated `seq`), so this full snapshot has strictly newer reads for all of them.
+		for (const [providerId, providerSeq] of this.providerAvailabilitySeq) {
+			this.providerAvailabilitySeq.set(providerId, providerSeq + 1);
+		}
 		const auth = new Map(checks);
 		const configuredProviders = new Set(
 			checks
@@ -373,9 +379,6 @@ export class ModelRuntime implements Models {
 
 	private queueAvailabilityRefresh(signal?: AbortSignal): Promise<void> {
 		const seq = ++this.availabilityRefreshSeq;
-		for (const [providerId, providerSeq] of this.providerAvailabilitySeq) {
-			this.providerAvailabilitySeq.set(providerId, providerSeq + 1);
-		}
 		const errorSeq = ++this.availabilityErrorSeq;
 		const effectiveSignal = operationSignal(signal);
 		return this.runAvailabilityRefresh(seq, errorSeq, effectiveSignal).catch((error) => {
@@ -882,8 +885,47 @@ export class ModelRuntime implements Models {
 		});
 	}
 
-	async refresh(options: ModelsRefreshOptions = {}): Promise<ModelsRefreshResult> {
-		this.config = await ModelConfig.load(this.modelsPath);
+	refresh(options: ModelsRefreshOptions = {}): Promise<ModelsRefreshResult> {
+		const operation = this.runRefresh(options);
+		if (options.providers) {
+			this.inFlightScopedRefreshes.add(operation);
+			const cleanup = () => this.inFlightScopedRefreshes.delete(operation);
+			void operation.then(cleanup, cleanup);
+		}
+		return operation;
+	}
+
+	/** Settles in-flight scoped refreshes; resolves false when the caller's signal aborts first. */
+	private async waitForScopedRefreshes(signal: AbortSignal | undefined): Promise<boolean> {
+		while (this.inFlightScopedRefreshes.size > 0) {
+			try {
+				await raceWithAbortSignal(
+					Promise.all([...this.inFlightScopedRefreshes].map((pending) => pending.catch(() => {}))),
+					signal,
+				);
+			} catch {
+				return false;
+			}
+		}
+		return !signal?.aborted;
+	}
+
+	private async runRefresh(options: ModelsRefreshOptions): Promise<ModelsRefreshResult> {
+		if (options.signal?.aborted) return { aborted: true, errors: new Map() };
+		let config = await ModelConfig.load(this.modelsPath);
+		// A full refresh rebuilds every provider object, which supersedes (aborts) any
+		// in-flight scoped refresh and discards its publications. Wait for scoped refreshes
+		// (e.g. an extension command's forced catalog refresh) to settle first (#12030).
+		// The config load is async I/O, so it is part of the loop: a scoped refresh can
+		// start while it is in flight, and the loop must observe it before rebuilding.
+		while (!options.providers && this.inFlightScopedRefreshes.size > 0) {
+			if (!(await this.waitForScopedRefreshes(options.signal))) return { aborted: true, errors: new Map() };
+			config = await ModelConfig.load(this.modelsPath);
+		}
+		// Bail out before touching providers: rebuilding now would replace live catalogs
+		// with unhydrated closures, and an aborted models.refresh skips the restore phase.
+		if (options.signal?.aborted) return { aborted: true, errors: new Map() };
+		this.config = config;
 		this.configureRadiusProviders();
 		if (options.providers) {
 			for (const providerId of new Set(options.providers)) this.recomposeProvider(providerId);

@@ -687,6 +687,82 @@ describe("Models runtime", () => {
 		expect(result.errors.size).toBe(0);
 	});
 
+	it("reports a refresh superseded by a newer refresh as an error (#12030)", async () => {
+		let markStarted: (() => void) | undefined;
+		const started = new Promise<void>((resolve) => {
+			markStarted = resolve;
+		});
+		let releaseFirst: (() => void) | undefined;
+		const firstGate = new Promise<void>((resolve) => {
+			releaseFirst = resolve;
+		});
+		let calls = 0;
+		const models = createModels();
+		models.setProvider(
+			testProvider({
+				id: "dynamic",
+				refreshModels: async ({ signal, allowNetwork }) => {
+					if (!allowNetwork) return;
+					calls++;
+					if (calls === 1) {
+						markStarted?.();
+						await firstGate;
+						if (signal.aborted) return;
+					}
+				},
+			}),
+		);
+
+		const first = models.refresh({ providers: ["dynamic"], force: true });
+		await started;
+		const second = models.refresh({ providers: ["dynamic"], force: true });
+		releaseFirst?.();
+		const [firstResult, secondResult] = await Promise.all([first, second]);
+
+		expect(firstResult.aborted).toBe(false);
+		expect(firstResult.errors.get("dynamic")?.message).toMatch(/superseded/);
+		expect(secondResult.errors.size).toBe(0);
+	});
+
+	it("stays silent when an offline hydrate refresh is superseded (#12030)", async () => {
+		let markStarted: (() => void) | undefined;
+		const started = new Promise<void>((resolve) => {
+			markStarted = resolve;
+		});
+		let releaseFirst: (() => void) | undefined;
+		const firstGate = new Promise<void>((resolve) => {
+			releaseFirst = resolve;
+		});
+		let calls = 0;
+		const models = createModels();
+		models.setProvider(
+			testProvider({
+				id: "dynamic",
+				refreshModels: async ({ signal, allowNetwork }) => {
+					if (allowNetwork) return;
+					calls++;
+					if (calls === 1) {
+						markStarted?.();
+						await firstGate;
+						if (signal.aborted) return;
+					}
+				},
+			}),
+		);
+
+		const first = models.refresh({ providers: ["dynamic"], allowNetwork: false });
+		await started;
+		const second = models.refresh({ providers: ["dynamic"], allowNetwork: false });
+		releaseFirst?.();
+		const [firstResult, secondResult] = await Promise.all([first, second]);
+
+		// Routine cache-restore supersession is not an error; the newer hydrate restores
+		// the same cached state. Only network refreshes report supersession.
+		expect(firstResult.aborted).toBe(false);
+		expect(firstResult.errors.size).toBe(0);
+		expect(secondResult.errors.size).toBe(0);
+	});
+
 	it("rejects late publication from a superseded non-cooperative provider", async () => {
 		const store = new InMemoryModelsStore();
 		let state = "initial";

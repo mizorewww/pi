@@ -614,7 +614,18 @@ class ModelsImpl implements MutableModels {
 				try {
 					await raceWithAbortSignal(operation, signal);
 				} catch (error) {
-					if (!signal.aborted) {
+					if (signal.aborted && !callerSignal.aborted) {
+						// Superseded by a newer refresh or a provider replacement, not cancelled
+						// by the caller. A network refresh must not look like a clean no-op (#12030).
+						// Offline hydrate passes stay silent: superseding them is routine, and the
+						// newer refresh restores the same cached state on its own.
+						if (allowNetwork) {
+							errors.set(
+								provider.id,
+								new ModelsError("model_source", `Model refresh for ${provider.id} was superseded`),
+							);
+						}
+					} else if (!signal.aborted) {
 						errors.set(
 							provider.id,
 							error instanceof Error
