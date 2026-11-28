@@ -12,6 +12,8 @@
 
 # Pi
 
+> **This is a fork** of [earendil-works/pi](https://github.com/earendil-works/pi) with the open upstream PR [#12614](https://github.com/earendil-works/pi/pull/12614) (Google AI Ultra plan provider) merged into `main`. Everything below is upstream's README, with the installation section adapted for this fork's own releases. Note: per the upstream PR, forks must [register their own Google OAuth client](#forks-and-the-google-ai-ultra-plan-sign-in) for the Google AI Ultra plan sign-in.
+
 Pi is a minimal, extensible agent harness that you can make your own.
 
 Adapt Pi to your workflows, not the other way around. Customize Pi with [extensions](packages/coding-agent/docs/extensions.md), [skills](packages/coding-agent/docs/skills.md), [prompt templates](packages/coding-agent/docs/prompt-templates.md), and [themes](packages/coding-agent/docs/themes.md). Bundle them as [Pi packages](packages/coding-agent/docs/packages.md) and share via npm or git.
@@ -25,22 +27,20 @@ Use Pi [interactively](packages/coding-agent/docs/usage.md), automate it in [pri
 Install the command-line interface:
 
 ```bash
-curl -fsSL https://pi.dev/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/mizorewww/pi/main/install.sh | sh
 ```
 
-On Windows:
-
-```shell
-powershell -c "irm https://pi.dev/install.ps1 | iex"
-```
-
-The installer pins all dependencies and updates Pi with `pi update`. Alternatively, install directly with npm, which does not pin transitive dependencies:
+The installer downloads the latest prebuilt standalone binary from this fork's [GitHub releases](https://github.com/mizorewww/pi/releases), verifies it against the release's `SHA256SUMS`, and installs it under `~/.pi/agent/install` with a launcher in `~/.pi/agent/bin`. No Node.js required. To install a specific version:
 
 ```bash
-npm install -g --ignore-scripts @earendil-works/pi-coding-agent
+curl -fsSL https://raw.githubusercontent.com/mizorewww/pi/main/install.sh | sh -s -- --version v1.7.0-fork.1
 ```
 
-Pi requires Node.js 22.19 or newer. The macOS, Linux, and Windows installers can install it if needed. Pi does not require dependency lifecycle scripts for a normal npm installation.
+On Windows, download `pi-windows-x64.zip` or `pi-windows-arm64.zip` from the [latest release](https://github.com/mizorewww/pi/releases/latest) and extract it yourself.
+
+Update by re-running the installer. Do not use `pi update`: it tracks upstream releases, which do not include this fork's changes, and would overwrite the fork build.
+
+To install upstream Pi instead, see [pi.dev](https://pi.dev). The upstream npm package (`npm install -g @earendil-works/pi-coding-agent`) does not include this fork's changes either.
 
 Start Pi in the directory where you want it to work:
 
